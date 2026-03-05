@@ -1,0 +1,592 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>CFS V2 Static Inspector</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --panel: #111827;
+      --panel2: #1f2937;
+      --text: #e5e7eb;
+      --muted: #9ca3af;
+      --accent: #22d3ee;
+      --good: #34d399;
+      --warn: #fbbf24;
+      --bad: #f87171;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      color: var(--text);
+      background: radial-gradient(circle at 20% 10%, #1e293b, var(--bg));
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+    }
+    .layout {
+      display: grid;
+      grid-template-columns: 1fr 390px;
+      gap: 12px;
+      height: 100vh;
+      padding: 12px;
+    }
+    .canvas-wrap {
+      background: #f3f4f6;
+      border: 2px solid #111827;
+      border-radius: 8px;
+      overflow: hidden;
+      position: relative;
+    }
+    canvas { display: block; width: 100%; height: 100%; }
+    .panel {
+      background: linear-gradient(180deg, var(--panel), var(--panel2));
+      border: 1px solid #374151;
+      border-radius: 8px;
+      padding: 10px;
+      overflow: auto;
+    }
+    .row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 8px; }
+    .row3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; margin-bottom: 8px; }
+    label { font-size: 12px; color: var(--muted); display: block; margin-bottom: 2px; }
+    input, button {
+      width: 100%;
+      font: inherit;
+      color: var(--text);
+      background: #111827;
+      border: 1px solid #4b5563;
+      border-radius: 6px;
+      padding: 6px 8px;
+    }
+    button {
+      background: #0b3b45;
+      border-color: #0e7490;
+      cursor: pointer;
+    }
+    button:hover { filter: brightness(1.08); }
+    h3 { margin: 10px 0 6px; font-size: 13px; color: var(--accent); }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th, td { border-bottom: 1px solid #374151; padding: 4px 6px; text-align: left; }
+    th { color: var(--muted); font-weight: 600; }
+    .kv { font-size: 12px; line-height: 1.55; }
+    .muted { color: var(--muted); }
+    .legend { font-size: 12px; line-height: 1.4; }
+    .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: middle; }
+  </style>
+</head>
+<body>
+  <div class="layout">
+    <div class="canvas-wrap">
+      <canvas id="cv" width="1100" height="760"></canvas>
+    </div>
+    <div class="panel">
+      <div class="row3">
+        <div>
+          <label>N agents</label>
+          <input id="nAgents" type="number" min="2" max="300" step="1" value="40" />
+        </div>
+        <div>
+          <label>Cutoff radius</label>
+          <input id="cutoff" type="number" min="0.1" max="20" step="0.1" value="3.0" />
+        </div>
+        <div>
+          <label>Seed</label>
+          <input id="seed" type="number" min="1" max="999999" step="1" value="1234" />
+        </div>
+      </div>
+      <div class="row">
+        <button id="regen">Regenerate</button>
+        <button id="recalc" style="display:none;">Recompute</button>
+      </div>
+      <div class="row">
+        <div><label>goal x</label><input id="goalX" type="number" step="0.01" value="12.22" /></div>
+        <div><label>goal y</label><input id="goalY" type="number" step="0.01" value="2.00" /></div>
+      </div>
+
+      <h3>Model Params (shared)</h3>
+      <div class="row3">
+        <div><label>range</label><input id="rangeN" type="number" step="0.01" value="0.25" /></div>
+        <div><label>strength</label><input id="strN" type="number" step="0.01" value="0.25" /></div>
+        <div><label>agentBuffer</label><input id="buffer" type="number" step="0.01" value="0.20" /></div>
+      </div>
+      <div class="row3">
+        <div><label>timeGap</label><input id="timeGap" type="number" step="0.05" value="1.0" /></div>
+        <div><label>v0</label><input id="v0" type="number" step="0.1" value="1.2" /></div>
+        <div><label>radius</label><input id="radius" type="number" step="0.01" value="0.2" /></div>
+      </div>
+      <div class="row3">
+        <div><label>Blend weight w</label><input id="blend" type="number" step="0.01" value="0.15" /></div>
+        <div><label>RangeXScale</label><input id="rxs" type="number" step="0.1" value="20" /></div>
+        <div><label>RangeYScale</label><input id="rys" type="number" step="0.1" value="8" /></div>
+      </div>
+      <div class="row3">
+        <div><label>ThetaScale</label><input id="ths" type="number" step="0.01" value="1" /></div>
+        <div><label>ThetaMaxUpperBound</label><input id="thmax" type="number" step="0.01" value="1" /></div>
+        <div><label>SideEps</label><input id="sideeps" type="number" step="0.001" value="0.05" /></div>
+      </div>
+
+      <h3>Selected Agent</h3>
+      <div id="status" class="kv muted" style="margin-bottom:6px;"></div>
+      <div id="info" class="kv muted">Click an agent in the canvas.</div>
+      <div id="neighborIds" class="kv muted" style="margin-top:6px;"></div>
+
+      <h3>Top Forward Neighbors By Weight</h3>
+      <table>
+        <thead>
+          <tr><th>id</th><th>x</th><th>y</th><th>w</th><th>a</th></tr>
+        </thead>
+        <tbody id="rows"></tbody>
+      </table>
+
+      <h3>Legend</h3>
+      <div class="legend">
+        <div><span class="swatch" style="background:#2563eb"></span>`e_des` (toward goal)</div>
+        <div><span class="swatch" style="background:#dc2626"></span>`e_move` (final heading)</div>
+        <div><span class="swatch" style="background:#93c5fd"></span>Blue/red translucent bands = spacing corridors (`e_des` / `e_move`)</div>
+        <div><span class="swatch" style="background:#a855f7"></span>Purple dashed ring = stop-distance radius (`2r + buffer`)</div>
+        <div><span class="swatch" style="background:#f59e0b"></span>Vector to selected `j*`</div>
+        <div><span class="swatch" style="background:#10b981"></span>Goal</div>
+        <div class="muted" style="margin-top:6px;">
+          Shift+click canvas to move goal.<br />
+          Click agent to inspect all quantities.
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const cv = document.getElementById('cv');
+    const ctx = cv.getContext('2d');
+
+    const inputs = {
+      nAgents: document.getElementById('nAgents'),
+      cutoff: document.getElementById('cutoff'),
+      seed: document.getElementById('seed'),
+      rangeN: document.getElementById('rangeN'),
+      strN: document.getElementById('strN'),
+      buffer: document.getElementById('buffer'),
+      timeGap: document.getElementById('timeGap'),
+      v0: document.getElementById('v0'),
+      radius: document.getElementById('radius'),
+      blend: document.getElementById('blend'),
+      rxs: document.getElementById('rxs'),
+      rys: document.getElementById('rys'),
+      ths: document.getElementById('ths'),
+      thmax: document.getElementById('thmax'),
+      sideeps: document.getElementById('sideeps'),
+      goalX: document.getElementById('goalX'),
+      goalY: document.getElementById('goalY'),
+    };
+
+    const info = document.getElementById('info');
+    const statusEl = document.getElementById('status');
+    const neighborIds = document.getElementById('neighborIds');
+    const rows = document.getElementById('rows');
+
+    const state = {
+      agents: [],
+      result: [],
+      selected: -1,
+      generation: 0,
+      goal: { x: 12.22, y: 2.00 },
+      scale: 45,
+      world: { xMin: 0, xMax: cv.width / 45, yMin: 0, yMax: cv.height / 45 },
+    };
+
+    function rng(seed) {
+      let s = seed >>> 0;
+      return () => {
+        s = (1664525 * s + 1013904223) >>> 0;
+        return s / 4294967296;
+      };
+    }
+
+    function v(x, y) { return { x, y }; }
+    function add(a, b) { return v(a.x + b.x, a.y + b.y); }
+    function sub(a, b) { return v(a.x - b.x, a.y - b.y); }
+    function mul(a, k) { return v(a.x * k, a.y * k); }
+    function dot(a, b) { return a.x * b.x + a.y * b.y; }
+    function cross(a, b) { return a.x * b.y - a.y * b.x; }
+    function norm(a) { return Math.hypot(a.x, a.y); }
+    function normalize(a) { const n = norm(a); return n > 1e-9 ? v(a.x / n, a.y / n) : v(0, 0); }
+    function rotate90(a) { return v(-a.y, a.x); }
+    function rotate(a, theta) {
+      const c = Math.cos(theta), s = Math.sin(theta);
+      return v(c * a.x - s * a.y, s * a.x + c * a.y);
+    }
+    function clamp(x, lo, hi) { return Math.max(lo, Math.min(hi, x)); }
+
+    function toScreen(p) { return v(p.x * state.scale, p.y * state.scale); }
+    function toWorld(px, py) { return v(px / state.scale, py / state.scale); }
+
+    function params() {
+      return {
+        cutoff: +inputs.cutoff.value,
+        rangeN: +inputs.rangeN.value,
+        strN: +inputs.strN.value,
+        buffer: +inputs.buffer.value,
+        timeGap: +inputs.timeGap.value,
+        v0: +inputs.v0.value,
+        radius: +inputs.radius.value,
+        blend: +inputs.blend.value,
+        rangeXScale: +inputs.rxs.value,
+        rangeYScale: +inputs.rys.value,
+        thetaScale: +inputs.ths.value,
+        thetaMaxUpper: +inputs.thmax.value,
+        sideEps: +inputs.sideeps.value,
+      };
+    }
+
+    function syncGoalFromInputs() {
+      const gx = +inputs.goalX.value;
+      const gy = +inputs.goalY.value;
+      if (Number.isFinite(gx) && Number.isFinite(gy)) {
+        state.goal = v(gx, gy);
+      }
+    }
+
+    function syncGoalInputsFromState() {
+      inputs.goalX.value = state.goal.x.toFixed(2);
+      inputs.goalY.value = state.goal.y.toFixed(2);
+    }
+
+    function regenerate(advanceSeed = false) {
+      const n = Math.max(2, +inputs.nAgents.value | 0);
+      const currentSeed = (+inputs.seed.value | 0) || 1;
+      const usedSeed = advanceSeed ? (currentSeed + 1) : currentSeed;
+      inputs.seed.value = String(usedSeed);
+      const rnd = rng(usedSeed);
+      const p = params();
+      state.agents = [];
+      const margin = 1.0;
+      const xMin = margin, xMax = state.world.xMax - margin;
+      const yMin = margin, yMax = state.world.yMax - margin;
+
+      let attempts = 0;
+      while (state.agents.length < n && attempts < n * 1000) {
+        attempts += 1;
+        const cand = v(xMin + rnd() * (xMax - xMin), yMin + rnd() * (yMax - yMin));
+        let ok = true;
+        for (const a of state.agents) {
+          if (norm(sub(cand, a.pos)) < 2.2 * p.radius) { ok = false; break; }
+        }
+        if (ok) {
+          state.agents.push({ id: state.agents.length, pos: cand, orientation: v(0, -1) });
+        }
+      }
+      state.selected = state.agents.length ? 0 : -1;
+      state.generation += 1;
+      statusEl.textContent =
+        `action: regenerate | generation: ${state.generation} | seed: ${usedSeed} | agents: ${state.agents.length}`;
+      recompute();
+    }
+
+    function getSpacing(i, j, direction, p) {
+      const ped1 = state.agents[i];
+      const ped2 = state.agents[j];
+      const dist = sub(ped2.pos, ped1.pos);
+      if (dot(direction, dist) < 0) return Infinity;
+      const left = rotate90(direction);
+      const l = p.radius + p.radius;
+      const minDist = l;
+      if (Math.abs(dot(left, dist)) > minDist) return Infinity;
+      return norm(dist) - l;
+    }
+
+    function computeForAgent(i, p) {
+      const ped = state.agents[i];
+      const desired = normalize(sub(state.goal, ped.pos));
+      const reference = (desired.x || desired.y) ? desired : ped.orientation;
+
+      const cutoff = p.cutoff;
+      const neigh = [];
+      for (let j = 0; j < state.agents.length; j++) {
+        if (j === i) continue;
+        const r = sub(state.agents[j].pos, ped.pos);
+        if (norm(r) <= cutoff) neigh.push({ j, r });
+      }
+
+      const rangeX = Math.max(1e-6, p.rangeN * p.rangeXScale);
+      const rangeY = Math.max(1e-6, p.rangeN * p.rangeYScale);
+      const thetaMax = clamp(p.strN * p.thetaScale, 0, p.thetaMaxUpper);
+
+      let bestWeight = 0;
+      let bestInfluence = 0;
+      let bestJ = -1;
+      const details = [];
+      const nearbyIds = neigh.map(n => n.j);
+      const forwardIds = [];
+
+      for (const n of neigh) {
+        const x = dot(reference, n.r);
+        if (x <= 0) continue;
+        forwardIds.push(n.j);
+        const s = cross(reference, n.r);
+        const y = Math.abs(s);
+        const wl = Math.exp(-x / rangeX);
+        const wt = Math.exp(-Math.pow(y / rangeY, 2));
+        const w = wl * wt;
+        const a = -w * (s / (Math.abs(s) + p.sideEps));
+        details.push({ j: n.j, x, y, w, a, s });
+        if (w > bestWeight) {
+          bestWeight = w;
+          bestInfluence = a;
+          bestJ = n.j;
+        }
+      }
+
+      details.sort((a, b) => b.w - a.w);
+
+      const theta = thetaMax * Math.tanh(bestInfluence);
+      const eMove = normalize(rotate(reference, theta));
+      const eGoal = (desired.x || desired.y) ? desired : reference;
+
+      let sMove = Infinity;
+      let sGoal = Infinity;
+      for (const n of neigh) {
+        sMove = Math.min(sMove, getSpacing(i, n.j, eMove, p));
+        sGoal = Math.min(sGoal, getSpacing(i, n.j, eGoal, p));
+      }
+      const s = (1 - p.blend) * sMove + p.blend * sGoal;
+      const effective = s - p.buffer;
+      const speed = clamp(effective / p.timeGap, 0, p.v0);
+      const velocity = mul(eMove, speed);
+
+      return {
+        i,
+        desired,
+        reference,
+        eMove,
+        eGoal,
+        theta,
+        thetaMax,
+        bestJ,
+        bestWeight,
+        bestInfluence,
+        sMove,
+        sGoal,
+        s,
+        effective,
+        speed,
+        velocity,
+        neigh: details,
+        nearbyIds,
+        forwardIds,
+      };
+    }
+
+    function recompute() {
+      syncGoalFromInputs();
+      const p = params();
+      state.result = state.agents.map((_, i) => computeForAgent(i, p));
+      const seed = (+inputs.seed.value | 0) || 1;
+      statusEl.textContent =
+        `action: recompute | generation: ${state.generation} | seed: ${seed} | agents: ${state.agents.length}`;
+      draw();
+      fillInspector();
+    }
+
+    function drawArrow(origin, vec, color, scale = 1.0, width = 2) {
+      const a = toScreen(origin);
+      const b = toScreen(add(origin, mul(vec, scale)));
+      ctx.strokeStyle = color;
+      ctx.fillStyle = color;
+      ctx.lineWidth = width;
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.stroke();
+      const ang = Math.atan2(b.y - a.y, b.x - a.x);
+      const hl = 9;
+      ctx.beginPath();
+      ctx.moveTo(b.x, b.y);
+      ctx.lineTo(b.x - hl * Math.cos(ang - 0.4), b.y - hl * Math.sin(ang - 0.4));
+      ctx.lineTo(b.x - hl * Math.cos(ang + 0.4), b.y - hl * Math.sin(ang + 0.4));
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    function drawCorridor(origin, dir, halfWidth, color) {
+      const n = rotate90(dir);
+      const len = 2.6;
+      const a = add(origin, mul(dir, len));
+      const b = sub(origin, mul(dir, len));
+      const p1 = add(a, mul(n, halfWidth));
+      const p2 = add(b, mul(n, halfWidth));
+      const p3 = sub(b, mul(n, halfWidth));
+      const p4 = sub(a, mul(n, halfWidth));
+
+      const s1 = toScreen(p1), s2 = toScreen(p2), s3 = toScreen(p3), s4 = toScreen(p4);
+      ctx.fillStyle = color;
+      ctx.globalAlpha = 0.12;
+      ctx.beginPath();
+      ctx.moveTo(s1.x, s1.y);
+      ctx.lineTo(s2.x, s2.y);
+      ctx.lineTo(s3.x, s3.y);
+      ctx.lineTo(s4.x, s4.y);
+      ctx.closePath();
+      ctx.fill();
+      ctx.globalAlpha = 1.0;
+    }
+
+    function draw() {
+      ctx.clearRect(0, 0, cv.width, cv.height);
+      ctx.fillStyle = '#f3f4f6';
+      ctx.fillRect(0, 0, cv.width, cv.height);
+
+      const g = toScreen(state.goal);
+      ctx.fillStyle = '#10b981';
+      ctx.beginPath();
+      ctx.arc(g.x, g.y, 6, 0, Math.PI * 2);
+      ctx.fill();
+
+      const p = params();
+      for (let i = 0; i < state.agents.length; i++) {
+        const a = state.agents[i];
+        const r = state.result[i];
+        const sp = toScreen(a.pos);
+
+        ctx.fillStyle = i === state.selected ? '#3b82f6' : '#ef4444';
+        ctx.beginPath();
+        ctx.arc(sp.x, sp.y, p.radius * state.scale, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.strokeStyle = '#111827';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+
+        drawArrow(a.pos, r.eMove, '#111827', 0.38, 1.5);
+
+        ctx.fillStyle = '#111827';
+        ctx.font = '11px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+        ctx.fillText(String(a.id), sp.x + 8, sp.y - 8);
+      }
+
+      if (state.selected >= 0) {
+        const i = state.selected;
+        const a = state.agents[i];
+        const r = state.result[i];
+        const p = params();
+
+        const sp = toScreen(a.pos);
+        ctx.strokeStyle = '#0ea5e9';
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([6, 4]);
+        ctx.beginPath();
+        ctx.arc(sp.x, sp.y, p.cutoff * state.scale, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        const stopRadius = 2.0 * p.radius + p.buffer;
+        ctx.strokeStyle = '#a855f7';
+        ctx.lineWidth = 1.6;
+        ctx.setLineDash([4, 3]);
+        ctx.beginPath();
+        ctx.arc(sp.x, sp.y, stopRadius * state.scale, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        const l = 2.0 * p.radius;
+        const corridorHalf = l;
+        drawCorridor(a.pos, r.eMove, corridorHalf, '#ef4444');
+        drawCorridor(a.pos, r.desired, corridorHalf, '#2563eb');
+
+        drawArrow(a.pos, r.desired, '#2563eb', 1.3, 3);
+        drawArrow(a.pos, r.eMove, '#dc2626', 1.3, 3);
+
+        if (r.bestJ >= 0) {
+          const n = state.agents[r.bestJ];
+          drawArrow(a.pos, sub(n.pos, a.pos), '#f59e0b', 1.0, 2);
+        }
+      }
+    }
+
+    function fmt(x) {
+      if (!Number.isFinite(x)) return 'inf';
+      return x.toFixed(3);
+    }
+
+    function fillInspector() {
+      if (state.selected < 0 || !state.result.length) {
+        info.textContent = 'No agent selected.';
+        neighborIds.textContent = '';
+        rows.innerHTML = '';
+        return;
+      }
+      const i = state.selected;
+      const a = state.agents[i];
+      const r = state.result[i];
+
+      info.innerHTML = [
+        `id: ${a.id}`,
+        `pos: (${fmt(a.pos.x)}, ${fmt(a.pos.y)})`,
+        `e_des: (${fmt(r.desired.x)}, ${fmt(r.desired.y)})`,
+        `e_move: (${fmt(r.eMove.x)}, ${fmt(r.eMove.y)})`,
+        `theta_max: ${fmt(r.thetaMax)} rad`,
+        `heading theta: ${fmt(r.theta)} rad`,
+        `j*: ${r.bestJ < 0 ? '-' : r.bestJ}`,
+        `best weight: ${fmt(r.bestWeight)}`,
+        `best influence a*: ${fmt(r.bestInfluence)}`,
+        `s_move: ${fmt(r.sMove)}`,
+        `s_goal: ${fmt(r.sGoal)}`,
+        `s_blend: ${fmt(r.s)}`,
+        `effective s (s-buffer): ${fmt(r.effective)}`,
+        `stop-distance center threshold (2r+buffer): ${fmt(2.0 * params().radius + params().buffer)}`,
+        `speed: ${fmt(r.speed)} m/s`,
+        `velocity: (${fmt(r.velocity.x)}, ${fmt(r.velocity.y)})`,
+      ].join('<br/>');
+
+      const nearbyTxt = r.nearbyIds.length ? r.nearbyIds.join(', ') : '-';
+      const forwardTxt = r.forwardIds.length ? r.forwardIds.join(', ') : '-';
+      neighborIds.innerHTML = [
+        `<b>Selected agent id:</b> ${a.id}`,
+        `<b>Nearby ids (cutoff):</b> ${nearbyTxt}`,
+        `<b>Forward ids (x&gt;0):</b> ${forwardTxt}`,
+        `<b>Chosen j*:</b> ${r.bestJ < 0 ? '-' : r.bestJ}`
+      ].join('<br/>');
+
+      rows.innerHTML = '';
+      r.neigh.slice(0, 8).forEach(n => {
+        const tr = document.createElement('tr');
+        tr.innerHTML = `<td>${n.j}</td><td>${fmt(n.x)}</td><td>${fmt(n.y)}</td><td>${fmt(n.w)}</td><td>${fmt(n.a)}</td>`;
+        rows.appendChild(tr);
+      });
+    }
+
+    cv.addEventListener('click', (ev) => {
+      const rect = cv.getBoundingClientRect();
+      const wx = (ev.clientX - rect.left) / rect.width * cv.width;
+      const wy = (ev.clientY - rect.top) / rect.height * cv.height;
+      const w = toWorld(wx, wy);
+
+      if (ev.shiftKey) {
+        state.goal = w;
+        syncGoalInputsFromState();
+        recompute();
+        return;
+      }
+
+      const p = params();
+      let best = -1;
+      let bestD = Infinity;
+      for (let i = 0; i < state.agents.length; i++) {
+        const d = norm(sub(state.agents[i].pos, w));
+        if (d < bestD) { bestD = d; best = i; }
+      }
+      if (best >= 0 && bestD <= 2.0 * p.radius) {
+        state.selected = best;
+        draw();
+        fillInspector();
+      }
+    });
+
+    document.getElementById('regen').addEventListener('click', () => regenerate(true));
+    document.getElementById('recalc').addEventListener('click', recompute);
+    Object.values(inputs).forEach(el => el.addEventListener('change', recompute));
+    inputs.goalX.addEventListener('input', recompute);
+    inputs.goalY.addEventListener('input', recompute);
+
+    syncGoalInputsFromState();
+    regenerate(false);
+  </script>
+</body>
+</html>
